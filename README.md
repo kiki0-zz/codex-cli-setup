@@ -23,6 +23,7 @@
   - Linux/macOS → `~/.bashrc` 或 `~/.zshrc`(带标记块,可重复执行覆盖)
 - 📝 **自动生成 `~/.codex/config.toml`**(自定义代理模式)
 - 🩺 **自动验证** `codex --version`
+- 🖥️ **可选装桌面端 GUI**(Win/Mac 通用,装完 CLI 后询问,默认跳过)
 
 ---
 
@@ -96,7 +97,7 @@ python setup_codex.py
 | 1 | **ChatGPT 账号登录** | 已有 ChatGPT Plus/Pro/Team/Edu/Enterprise 订阅 | 啥也不写,首次跑 `codex` 时浏览器登录 |
 | 2 | **OpenAI 官方 API Key** | 海外用户、有 OpenAI API 充值 | 环境变量 `OPENAI_API_KEY` |
 | 3 | **DeepSeek (via LiteLLM)** | 国内用户,只想花 DeepSeek 的钱 | 自动装 LiteLLM 本地代理 + 一堆配置(详见下方) |
-| 4 | **自定义 OpenAI 兼容代理** | 通过其他 Responses API 代理服务用 Codex | `~/.codex/config.toml` + 自定义环境变量 |
+| 4 | **自定义 OpenAI 兼容代理** | 通过其他 Responses API 代理服务用 Codex | `~/.codex/config.toml` + `OPENAI_API_KEY` 环境变量 |
 | 5 | **跳过配置** | 想自己手动配 | 啥也不写 |
 
 ---
@@ -196,11 +197,11 @@ Codex CLI **0.131+ 版本已经移除了 `wire_api = "chat"`**,只支持 OpenAI 
 
 写入两处:
 
-**1. 环境变量**(由你指定变量名,默认 `OPENAI_API_KEY`):
+**1. 环境变量**:
 
 | 变量名 | 作用 |
 |--------|------|
-| `<你指定>` | 你的代理服务 API Key |
+| `OPENAI_API_KEY` | 你的代理服务 API Key |
 
 **2. `~/.codex/config.toml`**(脚本带标记块,可重复执行覆盖):
 
@@ -216,6 +217,21 @@ env_key = "OPENAI_API_KEY"
 wire_api = "responses"
 # <<< codex-setup <<<
 ```
+
+---
+
+## 🖥️ 桌面端 GUI 可选安装
+
+CLI 装完后,脚本会问一句:
+
+```
+是否安装桌面端? [y/N]:
+```
+
+- 选 `y` → 自动唤起 `codex app`,弹 GUI 安装向导,Win/Mac 通用
+- 选 `N`(默认)→ 跳过,以后想装直接命令行敲 `codex app` 即可
+
+> 桌面端跟 CLI **共享 `~/.codex/config.toml`**,所以模型、代理、AGENTS.md 这些不用再配一遍;首次启动可能会让你确认下身份,按 GUI 提示走一次就好。
 
 ---
 
