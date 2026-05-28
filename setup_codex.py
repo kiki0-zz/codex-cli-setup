@@ -374,9 +374,10 @@ def install_codex():
 #       (DeepSeek / 智谱 / 月之暗面等大多数国产 API) 不能直连。
 
 OPENAI_DEFAULT_MODELS = [
-    ("gpt-5",          "GPT-5         旗舰, 强推理 (默认)"),
-    ("gpt-5-mini",     "GPT-5 mini    轻量, 便宜"),
+    ("gpt-5.5",        "GPT-5.5       最新旗舰, 编程能力最强 (默认)"),
+    ("gpt-5",          "GPT-5         上一代旗舰"),
     ("gpt-5-codex",    "GPT-5 Codex   专门为编程优化"),
+    ("gpt-5-mini",     "GPT-5 mini    轻量, 便宜"),
     ("o4-mini",        "o4-mini       上一代轻量推理"),
 ]
 

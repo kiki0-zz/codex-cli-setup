@@ -207,7 +207,7 @@ Codex CLI **0.131+ 版本已经移除了 `wire_api = "chat"`**,只支持 OpenAI 
 
 ```toml
 # >>> codex-setup >>>
-model = "gpt-5"
+model = "gpt-5.5"
 model_provider = "custom"
 
 [model_providers.custom]
