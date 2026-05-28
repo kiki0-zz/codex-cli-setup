@@ -734,11 +734,11 @@ def configure_custom_endpoint():
         return None
 
     print()
-    provider_name = input("Provider 显示名 [默认 Custom]: ").strip() or "Custom"
-    provider_id = input("Provider 内部 ID (字母数字下划线) [默认 custom]: ").strip() or "custom"
+    print(f"{C.B}下面只需填 3 项: 代理地址、API Key、模型。{C.END}")
+    print()
 
     while True:
-        base_url = input("base_url (例: https://api-openai.example.com/v1): ").strip()
+        base_url = input("代理地址 base_url (须带 /v1, 例: https://api-openai.example.com/v1): ").strip()
         if base_url:
             if not base_url.startswith(("http://", "https://")):
                 warn("base_url 必须以 http:// 或 https:// 开头")
@@ -747,11 +747,7 @@ def configure_custom_endpoint():
         warn("base_url 不能为空")
 
     print()
-    print("Key 通过环境变量传给 Codex, 请指定环境变量名:")
-    env_key = input("环境变量名 [默认 OPENAI_API_KEY]: ").strip() or "OPENAI_API_KEY"
-
-    print()
-    print(f"请粘贴 API Key (会写入环境变量 {env_key}, 输入时不会显示):")
+    print("请粘贴 API Key (输入时不会显示):")
     while True:
         api_key = getpass("API Key: ").strip()
         if api_key:
@@ -767,15 +763,15 @@ def configure_custom_endpoint():
 
     return {
         "method": "custom",
-        "env": {env_key: api_key},
+        "env": {"OPENAI_API_KEY": api_key},
         "config_toml": {
             "model": model,
-            "model_provider": provider_id,
+            "model_provider": "custom",
             "providers": {
-                provider_id: {
-                    "name": provider_name,
+                "custom": {
+                    "name": "Custom",
                     "base_url": base_url,
-                    "env_key": env_key,
+                    "env_key": "OPENAI_API_KEY",
                     "wire_api": "responses",
                 }
             }
@@ -938,6 +934,36 @@ def verify():
 
 
 # ---------------------------------------------------------------------------
+# 可选: 桌面端安装 (codex app)
+# ---------------------------------------------------------------------------
+def maybe_install_desktop_app():
+    """可选: 顺便安装 Codex 桌面端 (Win / Mac 通用), 默认 N。"""
+    if not have("codex"):
+        return
+
+    print()
+    title("可选  安装 Codex 桌面端 (GUI)")
+    print()
+    print(f"{C.B}Codex 还提供桌面端 GUI, Win 和 Mac 通用。{C.END}")
+    print("  • 选 y: 自动唤起安装器, 会弹 GUI 安装向导, 按引导点完即可")
+    print("  • 选 N: 跳过 (之后想装命令行敲 'codex app' 即可)")
+    print()
+    ans = input("是否安装桌面端? [y/N]: ").strip().lower()
+    if ans != "y":
+        return
+
+    print()
+    print(f"{C.B}正在唤起 'codex app' 安装器, 请按 GUI 引导完成...{C.END}")
+    print()
+    code, _ = run(["codex", "app"])
+    if code == 0:
+        ok("桌面端安装流程已启动")
+    else:
+        warn(f"codex app 退出码 {code}, 桌面端可能未成功安装")
+        warn("稍后可命令行重试: codex app")
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def main():
@@ -963,6 +989,7 @@ def main():
         cfg = collect_config()
         apply_config(cfg)
         verify()
+        maybe_install_desktop_app()
 
         title("✅ 全部完成")
         method = cfg.get("method", "skip")
