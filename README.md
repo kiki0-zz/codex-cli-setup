@@ -228,7 +228,7 @@ CLI 装完后,脚本会问一句:
 是否安装桌面端? [y/N]:
 ```
 
-- 选 `y` → 自动唤起 `codex app`,弹 GUI 安装向导,Win/Mac 通用
+- 选 `y` → 调用 `codex app`,浏览器会自动下载安装包(Win 是 `.msi`,Mac 是 `.dmg`),下载完去 Downloads 文件夹双击运行即可
 - 选 `N`(默认)→ 跳过,以后想装直接命令行敲 `codex app` 即可
 
 > 桌面端跟 CLI **共享 `~/.codex/config.toml`**,所以模型、代理、AGENTS.md 这些不用再配一遍;首次启动可能会让你确认下身份,按 GUI 提示走一次就好。

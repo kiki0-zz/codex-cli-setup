@@ -217,4 +217,9 @@ try {
     }
 }
 
-exit $pyExit
+if ($pyExit -ne 0) {
+    Write-Host ""
+    Write-Warn "Python 脚本以非 0 退出码结束: $pyExit"
+}
+# 不主动调用 exit, 避免 'irm | iex' 模式下宿主 PowerShell 窗口被关闭
+# Python 脚本末尾已 input() 等用户回车, 此后窗口保持开启供用户查看输出

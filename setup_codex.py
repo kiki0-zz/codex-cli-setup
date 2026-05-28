@@ -945,7 +945,7 @@ def maybe_install_desktop_app():
     title("可选  安装 Codex 桌面端 (GUI)")
     print()
     print(f"{C.B}Codex 还提供桌面端 GUI, Win 和 Mac 通用。{C.END}")
-    print("  • 选 y: 自动唤起安装器, 会弹 GUI 安装向导, 按引导点完即可")
+    print("  • 选 y: 调用 codex app, 浏览器会自动下载安装包, 下载完去 Downloads 文件夹双击运行")
     print("  • 选 N: 跳过 (之后想装命令行敲 'codex app' 即可)")
     print()
     ans = input("是否安装桌面端? [y/N]: ").strip().lower()
@@ -953,13 +953,15 @@ def maybe_install_desktop_app():
         return
 
     print()
-    print(f"{C.B}正在唤起 'codex app' 安装器, 请按 GUI 引导完成...{C.END}")
+    print(f"{C.B}正在调用 'codex app'...{C.END}")
+    print(f"{C.Y}注意: 浏览器会自动打开下载页 / 下载安装包 (Win 是 .msi, Mac 是 .dmg),{C.END}")
+    print(f"{C.Y}下载完成后请去 Downloads 文件夹双击运行安装包。{C.END}")
     print()
     code, _ = run(["codex", "app"])
     if code == 0:
-        ok("桌面端安装流程已启动")
+        ok("已触发桌面端下载, 请去浏览器或 Downloads 文件夹查看安装包")
     else:
-        warn(f"codex app 退出码 {code}, 桌面端可能未成功安装")
+        warn(f"codex app 退出码 {code}, 触发下载可能失败")
         warn("稍后可命令行重试: codex app")
 
 
@@ -1033,6 +1035,10 @@ def main():
             elif method == "skip":
                 print("     → 你选了跳过配置, 首次运行会引导你登录")
         print()
+        try:
+            input(f"{C.B}━━━ 按回车键退出脚本 (此终端窗口不会自动关闭) ━━━{C.END}")
+        except (KeyboardInterrupt, EOFError):
+            pass
     except KeyboardInterrupt:
         print()
         warn("用户中断, 已退出。")
