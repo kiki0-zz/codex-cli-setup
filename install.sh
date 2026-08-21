@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OpenAI Codex CLI 一键安装入口 (Linux / macOS)
+# OpenAI Codex CLI 一键安装入口 v1.0.1 (Linux / macOS)
 #
 # 用法:
 #   curl -fsSL https://raw.githubusercontent.com/kiki0-zz/codex-cli-setup/main/install.sh | bash
@@ -30,7 +30,7 @@ PROXY_URL="https://gh-proxy.com/${RAW_URL}"
 
 printf "${BOLD}\n"
 printf "╔══════════════════════════════════════════════════════════╗\n"
-printf "║  OpenAI Codex CLI  一键安装入口 (Linux/macOS)            ║\n"
+printf "║  Codex CLI setup v1.0.1 (Linux/macOS)                  ║\n"
 printf "╚══════════════════════════════════════════════════════════╝\n"
 printf "${END}\n"
 

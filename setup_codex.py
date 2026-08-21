@@ -4,24 +4,28 @@
 OpenAI Codex CLI 一键安装与配置脚本
 ================================================
 跨平台支持: Windows / Linux / macOS
+版本: v1.0.1
 
 功能:
-  1. 检查前置依赖 (Node.js >= 22, npm)
+  1. 检查前置依赖 (Node.js >= 16, npm)
   2. Windows 下用 winget 自动补齐缺失依赖
   3. 国内网络优化: 探测 npmjs 慢则询问是否切阿里云镜像 (用完自动还原)
   4. 全局安装 @openai/codex (如已安装则可选升级)
   5. 交互式选择登录方式:
        a) ChatGPT 账号登录 (免 API Key, 推荐新手)
        b) OpenAI 官方 API Key (写入 OPENAI_API_KEY 环境变量)
-       c) 自定义 OpenAI 兼容代理 (写入 ~/.codex/config.toml)
-       d) 跳过配置 (装完不动)
+       c) DeepSeek 官方 Responses API 直连
+       d) 自定义 OpenAI 兼容 provider (写入 ~/.codex/config.toml)
+       e) 跳过配置 (装完不动)
   6. 验证 codex --version
 
 用法:
     python setup_codex.py
 """
 
+import json
 import os
+import re
 import sys
 import time
 import shutil
@@ -30,6 +34,9 @@ import subprocess
 import urllib.request
 from getpass import getpass
 from pathlib import Path
+
+
+SETUP_VERSION = "1.0.1"
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +226,8 @@ def restore_npm_registry(original):
 # ---------------------------------------------------------------------------
 # Step 1: 依赖检查
 # ---------------------------------------------------------------------------
-NODE_MIN_MAJOR = 22  # Codex CLI 当前要求 Node 22+
+NODE_MIN_MAJOR = 16  # @openai/codex 当前 package engine 要求 Node 16+
+DEEPSEEK_MIN_CODEX_VERSION = (0, 144, 0)
 
 
 def check_dependencies():
@@ -368,17 +376,14 @@ def install_codex():
 # ---------------------------------------------------------------------------
 # Step 3: 配置登录方式
 # ---------------------------------------------------------------------------
-# Codex 默认走 OpenAI 的 /v1/responses 端点。
-# 重要: Codex 0.131+ 已移除 wire_api = "chat", 自定义 base_url 必须支持
-#       OpenAI 的 Responses API 协议, 仅支持 /v1/chat/completions 的端点
-#       (DeepSeek / 智谱 / 月之暗面等大多数国产 API) 不能直连。
+# Codex 的第三方 provider 使用 Responses API。
+# GPT-5.6 的无后缀别名由官方路由到 gpt-5.6-sol。
 
 OPENAI_DEFAULT_MODELS = [
-    ("gpt-5.5",        "GPT-5.5       最新旗舰, 编程能力最强 (默认)"),
-    ("gpt-5",          "GPT-5         上一代旗舰"),
-    ("gpt-5-codex",    "GPT-5 Codex   专门为编程优化"),
-    ("gpt-5-mini",     "GPT-5 mini    轻量, 便宜"),
-    ("o4-mini",        "o4-mini       上一代轻量推理"),
+    ("gpt-5.6",        "GPT-5.6       官方别名, 默认路由到 gpt-5.6-sol"),
+    ("gpt-5.6-sol",    "GPT-5.6 Sol   旗舰能力"),
+    ("gpt-5.6-terra",  "GPT-5.6 Terra  能力与成本平衡"),
+    ("gpt-5.6-luna",   "GPT-5.6 Luna   高并发、低成本"),
 ]
 
 
@@ -405,7 +410,7 @@ def choose_from_list(prompt, options, default_idx=1):
 
 
 def configure_chatgpt_login():
-    """方式 A: ChatGPT 账号登录 — 不写任何配置, 让用户首次跑 codex 时登录。"""
+    """方式 A: ChatGPT 账号登录 — 保持内置 provider 并固定 GPT-5.6。"""
     print()
     ok("已选择 ChatGPT 账号登录方式")
     print()
@@ -416,7 +421,14 @@ def configure_chatgpt_login():
     print("  4. 用你的 ChatGPT Plus / Pro / Team / Enterprise 账号登录即可")
     print()
     info("无需 API Key, 也无需付费 (前提是你已有 ChatGPT 付费订阅)")
-    return {"method": "chatgpt"}
+    return {
+        "method": "chatgpt",
+        "config_toml": {
+            "model": "gpt-5.6",
+            "model_provider": "openai",
+            "providers": {},
+        },
+    }
 
 
 def configure_openai_official():
@@ -439,217 +451,165 @@ def configure_openai_official():
     return {
         "method": "openai_official",
         "env": {"OPENAI_API_KEY": key},
-        "config_toml": None,  # 不需要写 config, 用默认 openai provider
+        "config_toml": {
+            "model": "gpt-5.6",
+            "model_provider": "openai",
+            "providers": {},
+        },
+        # 使用内置 openai provider，不生成 [model_providers.openai]。
     }
 
 
 # ---------------------------------------------------------------------------
-# 方式 C: DeepSeek (via LiteLLM 本地代理)
+# 方式 C: DeepSeek (官方 Responses API 直连)
 # ---------------------------------------------------------------------------
-# 原理: Codex 只会发 OpenAI Responses API (/v1/responses) 协议, DeepSeek 官方
-# 只有 Chat Completions (/v1/chat/completions)。所以本地起一个 LiteLLM 代理,
-# 让它在 127.0.0.1:4000 上接收 Responses API 请求, 翻译成 Chat Completions
-# 转发给 DeepSeek, 再把结果转回来。
-#
-# 用户最终要跑两个东西:
-#   1. LiteLLM 代理 (本脚本会写一个 launcher, 用户开个终端跑)
-#   2. codex (在另一个终端正常跑)
+# DeepSeek 官方现在原生支持 Responses API，Codex 可直接访问
+# https://api.deepseek.com/，不需要 LiteLLM、本地端口或额外代理。
 # ---------------------------------------------------------------------------
 
-# DeepSeek V4 系列, 配合 LiteLLM 用 deepseek/<model> 前缀
 DEEPSEEK_MODELS = [
-    ("deepseek-v4-pro",   "DeepSeek-V4 Pro    旗舰, 复杂编程任务 (推荐)"),
-    ("deepseek-v4-flash", "DeepSeek-V4 Flash  轻量, 便宜"),
-    ("deepseek-chat",     "DeepSeek-Chat      老的 V3 chat 端点 (兼容性兜底)"),
-    ("deepseek-reasoner", "DeepSeek-Reasoner  推理强化版"),
+    ("deepseek-v4-flash", "DeepSeek-V4 Flash  快速、便宜 (默认)"),
+    ("deepseek-v4-pro",   "DeepSeek-V4 Pro    旗舰, 复杂编程任务"),
 ]
 
-LITELLM_DEFAULT_PORT = 4000
-LITELLM_CONFIG_FILENAME = "litellm_config.yaml"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com/"
+DEEPSEEK_MODEL_CATALOG_FILENAME = "models.json"
+
+DEEPSEEK_COMMON_MODEL_METADATA = {
+    "prefer_websockets": False,
+    "support_verbosity": True,
+    "default_verbosity": "low",
+    "apply_patch_tool_type": "freeform",
+    "web_search_tool_type": "text",
+    "input_modalities": ["text"],
+    "supports_image_detail_original": False,
+    "truncation_policy": {"mode": "tokens", "limit": 10000},
+    "supports_parallel_tool_calls": True,
+    "tool_mode": None,
+    "multi_agent_version": "v2",
+    "use_responses_lite": False,
+    "include_skills_usage_instructions": False,
+    "auto_review_model_override": None,
+    "context_window": 1048576,
+    "max_context_window": 1048576,
+    "effective_context_window_percent": 95,
+    "auto_compact_token_limit": None,
+    "comp_hash": "3000",
+    "reasoning_summary_format": "experimental",
+    "default_reasoning_summary": "none",
+    "default_reasoning_level": "high",
+    "supported_reasoning_levels": [
+        {"effort": "low", "description": "Fast responses with lighter reasoning"},
+        {"effort": "high", "description": "Extra high reasoning depth for complex problems"},
+        {"effort": "max", "description": "Maximum reasoning depth for the hardest problems"},
+    ],
+    "shell_type": "shell_command",
+    "visibility": "list",
+    "minimal_client_version": "0.144.0",
+    "supported_in_api": True,
+    "availability_nux": None,
+    "upgrade": None,
+    "experimental_supported_tools": [],
+    "supports_search_tool": True,
+    "default_service_tier": None,
+    "supports_reasoning_summaries": True,
+    "base_instructions": (
+        "You are Codex, an AI coding agent. Work with the user in the shared "
+        "workspace to complete the requested task. Inspect relevant files, make "
+        "focused changes, verify the result, and report any remaining limitations."
+    ),
+}
 
 
-def get_pip_cmd():
-    """找到能用的 pip 命令, 优先 pip3, 兜底 'python -m pip'。"""
-    for c in ("pip3", "pip"):
-        if have(c):
-            return [c]
-    # 用 python -m pip 作为兜底, 'python' 命令在 check_dependencies 里已经打过了
-    for py in ("python3", "python", "py"):
-        if have(py):
-            code, _ = run([py, "-m", "pip", "--version"], capture=True)
-            if code == 0:
-                return [py, "-m", "pip"]
-    return None
+def codex_home_dir():
+    """返回 Codex 配置目录，支持官方的 CODEX_HOME 覆盖。"""
+    configured = os.environ.get("CODEX_HOME", "").strip()
+    return Path(configured).expanduser() if configured else Path.home() / ".codex"
 
 
-def pip_install_litellm():
-    """用 pip install --user 装 litellm[proxy]。返回 True/False。"""
-    pip_cmd = get_pip_cmd()
-    if not pip_cmd:
-        err("找不到 pip / pip3, 也无法 'python -m pip' 兜底。")
-        warn("请先安装 pip:  python -m ensurepip --upgrade")
-        return False
-
-    info(f"使用 pip: {' '.join(pip_cmd)}")
-    info("正在安装 litellm[proxy] (含依赖, 大约 200MB+, 需要几分钟)...")
-
-    # --user 装到家目录, 避免 EACCES; --upgrade 让重跑能拉到最新
-    cmd = pip_cmd + ["install", "--user", "--upgrade", "litellm[proxy]"]
-
-    try:
-        result = subprocess.run(cmd, text=True)
-        code = result.returncode
-    except Exception as e:
-        err(f"pip 安装异常: {e}")
-        return False
-
-    if code != 0:
-        err(f"pip install 失败 (exit code {code})")
-        warn("常见原因:")
-        warn("  • 网络问题 → 用国内镜像: " + " ".join(pip_cmd) +
-             " install -i https://pypi.tuna.tsinghua.edu.cn/simple --user 'litellm[proxy]'")
-        warn("  • Python 版本太老 → litellm 要 Python >= 3.8")
-        return False
-
-    ok("litellm[proxy] 安装完成")
-    # 探测 litellm 命令是否进了 PATH
-    if not have("litellm"):
-        warn("litellm 命令未进 PATH (这是 pip --user 常见情况)")
-        if IS_WIN:
-            warn(r"  请把 %APPDATA%\Python\Python3X\Scripts 加到 PATH")
-        else:
-            warn("  请把 ~/.local/bin 加到 PATH:")
-            warn("    echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc && source ~/.bashrc")
-        warn("  也可以直接用 'python -m litellm' 启动代理 (launcher 脚本会做这个兜底)")
-    return True
+def build_deepseek_model_catalog():
+    """构造 Codex 需要的 DeepSeek 模型元数据目录。"""
+    display_names = {
+        "deepseek-v4-flash": "DeepSeek-V4-Flash",
+        "deepseek-v4-pro": "DeepSeek-V4-Pro",
+    }
+    descriptions = {
+        "deepseek-v4-flash": "Latest frontier agentic coding model.",
+        "deepseek-v4-pro": "Most capable frontier agentic coding model.",
+    }
+    catalog = []
+    for priority, (slug, _) in enumerate(DEEPSEEK_MODELS, 1):
+        model = dict(DEEPSEEK_COMMON_MODEL_METADATA)
+        model.update({
+            "slug": slug,
+            "display_name": display_names[slug],
+            "description": descriptions[slug],
+            "priority": priority,
+        })
+        catalog.append(model)
+    return {"models": catalog}
 
 
-def write_litellm_config_yaml(main_model):
-    """生成 ~/.codex/litellm_config.yaml。"""
-    codex_dir = Path.home() / ".codex"
+def write_deepseek_models_json():
+    """生成官方 DeepSeek 直连所需的 ~/.codex/models.json。"""
+    codex_dir = codex_home_dir()
     codex_dir.mkdir(parents=True, exist_ok=True)
-    cfg_path = codex_dir / LITELLM_CONFIG_FILENAME
-
-    # 把所有 DeepSeek 候选模型都列出来, 用户改 ~/.codex/config.toml 里的 model 名就能切
-    yaml_lines = [
-        "# Auto-generated by codex-setup. 把 Codex 的 Responses API 请求翻译成",
-        "# DeepSeek 的 Chat Completions API。",
-        "model_list:",
-    ]
-    for name, _ in DEEPSEEK_MODELS:
-        yaml_lines += [
-            f"  - model_name: {name}",
-            "    litellm_params:",
-            f"      model: deepseek/{name}",
-            "      api_key: os.environ/DEEPSEEK_API_KEY",
-        ]
-    # 提示当前选中的主模型
-    yaml_lines += [
-        "",
-        f"# Codex 默认会请求 model = '{main_model}' (在 ~/.codex/config.toml 里改)",
-    ]
-    cfg_path.write_text("\n".join(yaml_lines) + "\n", encoding="utf-8")
-    ok(f"LiteLLM 配置已写入 {cfg_path}")
-    return cfg_path
-
-
-def write_litellm_launcher(port):
-    """写一个启动 LiteLLM 的 launcher 脚本, 给用户在另一个终端跑。"""
-    codex_dir = Path.home() / ".codex"
-    codex_dir.mkdir(parents=True, exist_ok=True)
-
-    if IS_WIN:
-        path = codex_dir / "start-litellm-deepseek.cmd"
-        # cmd 脚本: 检查 env, 优先 litellm 命令, 兜底 python -m
-        # 注意 Windows cmd 中 % 要转义为 %%
-        body = f"""@echo off
-REM Auto-generated by codex-setup. Starts LiteLLM proxy for DeepSeek.
-chcp 65001 >nul 2>&1
-if "%DEEPSEEK_API_KEY%"=="" (
-    echo [FAIL] DEEPSEEK_API_KEY environment variable is not set.
-    echo        Please close this window, open a NEW PowerShell/CMD, then re-run.
-    pause
-    exit /b 1
-)
-set CFG=%USERPROFILE%\\.codex\\{LITELLM_CONFIG_FILENAME}
-if "%LITELLM_PORT%"=="" set LITELLM_PORT={port}
-echo ============================================================
-echo  LiteLLM proxy for DeepSeek (Codex backend)
-echo  Port: %LITELLM_PORT%
-echo  Config: %CFG%
-echo  Codex will send requests to http://127.0.0.1:%LITELLM_PORT%
-echo  Press Ctrl+C to stop.
-echo ============================================================
-where litellm >nul 2>&1
-if %ERRORLEVEL%==0 (
-    litellm --config "%CFG%" --port %LITELLM_PORT%
-) else (
-    python -m litellm --config "%CFG%" --port %LITELLM_PORT%
-)
-"""
-        path.write_text(body, encoding="utf-8")
-    else:
-        path = codex_dir / "start-litellm-deepseek.sh"
-        body = f"""#!/usr/bin/env bash
-# Auto-generated by codex-setup. Starts LiteLLM proxy for DeepSeek.
-set -e
-
-if [ -z "${{DEEPSEEK_API_KEY:-}}" ]; then
-    echo "[FAIL] DEEPSEEK_API_KEY 环境变量未设置"
-    echo "       请先 source ~/.bashrc (或 ~/.zshrc), 再运行本脚本"
-    exit 1
-fi
-
-CFG="$HOME/.codex/{LITELLM_CONFIG_FILENAME}"
-PORT="${{LITELLM_PORT:-{port}}}"
-
-echo "============================================================"
-echo " LiteLLM proxy for DeepSeek (Codex backend)"
-echo " Port:   $PORT"
-echo " Config: $CFG"
-echo " Codex will send requests to http://127.0.0.1:$PORT"
-echo " Press Ctrl+C to stop."
-echo "============================================================"
-
-if command -v litellm >/dev/null 2>&1; then
-    exec litellm --config "$CFG" --port "$PORT"
-else
-    # litellm 没进 PATH 时用 python -m 兜底
-    exec python3 -m litellm --config "$CFG" --port "$PORT"
-fi
-"""
-        path.write_text(body, encoding="utf-8")
-        try:
-            path.chmod(0o755)
-        except Exception:
-            pass
-    ok(f"启动器已写入 {path}")
+    path = codex_dir / DEEPSEEK_MODEL_CATALOG_FILENAME
+    catalog = build_deepseek_model_catalog()
+    path.write_text(
+        json.dumps(catalog, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    ok(f"DeepSeek 模型目录已写入 {path}")
     return path
 
 
-def configure_deepseek_litellm():
-    """方式 C: 国内 DeepSeek (经 LiteLLM 把 Codex 的 Responses API 翻译成 Chat Completions)。"""
+def deepseek_catalog_config_value():
+    """返回写入 config.toml 的模型目录路径。"""
+    path = codex_home_dir() / DEEPSEEK_MODEL_CATALOG_FILENAME
+    if os.environ.get("CODEX_HOME"):
+        return str(path)
+    return "~/.codex/models.json"
+
+
+def check_deepseek_client_version():
+    """DeepSeek 官方模型目录要求 Codex CLI 至少为 0.144.0。"""
+    if not have("codex"):
+        return True
+    _, output = run(["codex", "--version"], capture=True)
+    match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", output)
+    if not match:
+        warn("无法读取 Codex CLI 版本，将继续配置；完成后请运行 codex doctor。")
+        return True
+    version = tuple(int(part) for part in match.groups())
+    if version < DEEPSEEK_MIN_CODEX_VERSION:
+        err("当前 Codex CLI 版本过低，DeepSeek 官方直连要求 >= 0.144.0。")
+        warn("请在上一步选择升级到最新版后，再重新运行本脚本。")
+        return False
+    return True
+
+
+def configure_deepseek():
+    """方式 C: DeepSeek 官方 Responses API 直连。"""
+    if not check_deepseek_client_version():
+        return None
     print()
-    print(f"{C.BOLD}DeepSeek (via LiteLLM 本地代理){C.END}")
+    print(f"{C.BOLD}DeepSeek (官方 Responses API 直连){C.END}")
     print()
-    print(f"{C.B}原理:{C.END}")
-    print( "  Codex CLI 只发 /v1/responses (OpenAI Responses API)")
-    print( "  DeepSeek 只接 /v1/chat/completions (OpenAI Chat Completions)")
-    print( "  → 本地起 LiteLLM 代理做翻译, Codex 通过它打 DeepSeek")
+    print(f"{C.B}接口:{C.END} {DEEPSEEK_BASE_URL}")
+    print(f"{C.B}协议:{C.END} Responses API (wire_api = \"responses\")")
+    print(f"{C.B}模型:{C.END} deepseek-v4-flash / deepseek-v4-pro")
+    print(f"{C.G}无需 LiteLLM、无需本地代理、无需单独启动端口。{C.END}")
     print()
-    print(f"{C.Y}注意:{C.END}")
-    print( "  • 会用 pip 装 litellm[proxy] (~200MB), 走国内镜像加 -i 参数")
-    print( "  • 之后每次用 codex, 都需要先开个终端跑 LiteLLM 代理 (脚本生成 launcher)")
-    print()
+
     cont = input(f"{C.Y}继续? [Y/n]: {C.END}").strip().lower()
     if cont == "n":
         warn("已取消")
         return None
 
-    # ---- 收 DeepSeek API Key ----
     print()
     print("请粘贴 DeepSeek API Key (输入时不会显示, 粘贴后直接回车):")
-    print(f"{C.B}获取地址: https://platform.deepseek.com/{C.END}")
+    print(f"{C.B}获取地址: https://platform.deepseek.com/api_keys{C.END}")
     while True:
         key = getpass("API Key: ").strip()
         if not key:
@@ -662,72 +622,48 @@ def configure_deepseek_litellm():
                 continue
         break
 
-    # ---- 选模型 ----
     main_model = choose_from_list(
-        "请选择主模型 (Codex 默认会用这个):",
+        "请选择 DeepSeek 主模型 (Codex 默认会用这个):",
         DEEPSEEK_MODELS,
         default_idx=1,
     )
 
-    # ---- 选端口 ----
-    print()
-    raw_port = input(f"LiteLLM 监听端口 [默认 {LITELLM_DEFAULT_PORT}]: ").strip()
-    try:
-        port = int(raw_port) if raw_port else LITELLM_DEFAULT_PORT
-        if not (1 <= port <= 65535):
-            raise ValueError
-    except ValueError:
-        warn(f"端口无效, 使用默认 {LITELLM_DEFAULT_PORT}")
-        port = LITELLM_DEFAULT_PORT
-
-    # ---- 安装 LiteLLM ----
-    print()
-    title("安装 LiteLLM")
-    if not pip_install_litellm():
-        err("LiteLLM 安装失败, 无法继续配置 DeepSeek")
-        return None
-
-    # ---- 写 LiteLLM 配置 + launcher ----
-    print()
-    title("生成 LiteLLM 配置 + 启动器")
-    write_litellm_config_yaml(main_model)
-    launcher = write_litellm_launcher(port)
-
     return {
-        "method": "deepseek_litellm",
+        "method": "deepseek",
         "env": {"DEEPSEEK_API_KEY": key},
+        "write_model_catalog": True,
         "config_toml": {
             "model": main_model,
-            "model_provider": "deepseek-litellm",
+            "model_provider": "deepseek",
+            "preferred_auth_method": "apikey",
+            "forced_login_method": "api",
+            "model_reasoning_effort": "high",
+            "model_catalog_json": deepseek_catalog_config_value(),
             "providers": {
-                "deepseek-litellm": {
-                    "name": "DeepSeek (via LiteLLM)",
-                    "base_url": f"http://127.0.0.1:{port}/v1",
+                "deepseek": {
+                    "name": "DeepSeek",
+                    "base_url": DEEPSEEK_BASE_URL,
                     "env_key": "DEEPSEEK_API_KEY",
                     "wire_api": "responses",
                 }
             }
         },
-        "extra": {
-            "launcher_path": str(launcher),
-            "port": port,
-        },
     }
 
 
+
 def configure_custom_endpoint():
-    """方式 D: 自定义 OpenAI 兼容代理 — 写 ~/.codex/config.toml。"""
+    """方式 D: 自定义 OpenAI Responses API provider。"""
     print()
     print(f"{C.Y}{C.BOLD}⚠️  重要提示{C.END}")
-    print(f"{C.Y}Codex 0.131+ 只支持 wire_api=\"responses\" (OpenAI Responses API),{C.END}")
-    print(f"{C.Y}已经移除了对 /v1/chat/completions 的支持。{C.END}")
-    print(f"{C.Y}所以你的 base_url 必须暴露 /v1/responses 端点, 否则 Codex 会报错。{C.END}")
+    print(f"{C.Y}Codex 第三方 provider 只支持 wire_api=\"responses\" (Responses API)。{C.END}")
+    print(f"{C.Y}你的 base_url 对应的服务必须提供 /responses 端点, 否则 Codex 会报错。{C.END}")
     print()
-    print(f"{C.B}常见可用代理 (供参考, 自行斟酌):{C.END}")
-    print("  • OpenAI 官方代理服务 (api-openai-proxy / openai-hk 等)")
+    print(f"{C.B}常见第三方 provider (供参考, 自行确认接口兼容性):{C.END}")
+    print("  • 兼容 Responses API 的第三方模型服务")
     print("  • 自建 OneAPI / NewAPI 网关 (需打开 Responses 兼容)")
     print()
-    print(f"{C.B}想用 DeepSeek? 上一级菜单选「DeepSeek (via LiteLLM 本地代理)」, 不要走这条。{C.END}")
+    print(f"{C.B}想用 DeepSeek? 上一级菜单选「DeepSeek 官方 Responses API 直连」。{C.END}")
     print()
     cont = input(f"{C.Y}理解后继续? [y/N]: {C.END}").strip().lower()
     if cont != "y":
@@ -735,11 +671,11 @@ def configure_custom_endpoint():
         return None
 
     print()
-    print(f"{C.B}下面只需填 3 项: 代理地址、API Key、模型。{C.END}")
+    print(f"{C.B}下面只需填 3 项: provider 地址、API Key、模型。{C.END}")
     print()
 
     while True:
-        base_url = input("代理地址 base_url (须带 /v1, 例: https://api-openai.example.com/v1): ").strip()
+        base_url = input("provider base_url (例: https://api.example.com/v1): ").strip()
         if base_url:
             if not base_url.startswith(("http://", "https://")):
                 warn("base_url 必须以 http:// 或 https:// 开头")
@@ -786,8 +722,8 @@ def collect_config():
     print(f"{C.BOLD}请选择 Codex 的认证方式:{C.END}")
     print(f"  1. {C.G}ChatGPT 账号登录{C.END}     免 API Key, 用 Plus/Pro/Team 订阅 ({C.BOLD}推荐新手{C.END})")
     print(f"  2. {C.G}OpenAI 官方 API Key{C.END}  写入 OPENAI_API_KEY 环境变量")
-    print(f"  3. {C.G}DeepSeek (via LiteLLM){C.END} 国内推荐, 自动装 LiteLLM 本地代理")
-    print(f"  4. {C.G}自定义 OpenAI 代理{C.END}    高级, 自定义 base_url (要求支持 Responses API)")
+    print(f"  3. {C.G}DeepSeek 官方直连{C.END}     Responses API, 不装本地代理")
+    print(f"  4. {C.G}自定义 provider{C.END}       高级, 自定义 base_url (要求支持 Responses API)")
     print(f"  5. {C.Y}跳过配置{C.END}              只装不配, 后续自己改 ~/.codex/config.toml")
 
     while True:
@@ -802,7 +738,7 @@ def collect_config():
     if choice == 2:
         return configure_openai_official()
     if choice == 3:
-        cfg = configure_deepseek_litellm()
+        cfg = configure_deepseek()
         if cfg is None:
             warn("DeepSeek 配置已取消, 改为跳过配置")
             return {"method": "skip"}
@@ -869,8 +805,8 @@ def apply_env_unix(env_dict):
 
 
 def write_config_toml(toml_cfg):
-    """写入 ~/.codex/config.toml; 保留用户已有内容, 用注释块标记本脚本管理段。"""
-    codex_dir = Path.home() / ".codex"
+    """写入 Codex 配置; 保留用户已有内容, 用注释块标记本脚本管理段。"""
+    codex_dir = codex_home_dir()
     codex_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = codex_dir / "config.toml"
 
@@ -883,16 +819,27 @@ def write_config_toml(toml_cfg):
         after  = existing.split(marker_end)[1].lstrip()
         existing = (before + "\n" + after).rstrip() + "\n"
 
+    def toml_string(value):
+        return json.dumps(str(value), ensure_ascii=False)
+
     lines = [marker_begin]
-    lines.append(f'model = "{toml_cfg["model"]}"')
-    lines.append(f'model_provider = "{toml_cfg["model_provider"]}"')
-    for pid, p in toml_cfg["providers"].items():
+    lines.append(f'model = {toml_string(toml_cfg["model"])}')
+    lines.append(f'model_provider = {toml_string(toml_cfg["model_provider"])}')
+    for key in (
+        "preferred_auth_method",
+        "forced_login_method",
+        "model_reasoning_effort",
+        "model_catalog_json",
+    ):
+        if key in toml_cfg:
+            lines.append(f'{key} = {toml_string(toml_cfg[key])}')
+    for pid, p in toml_cfg.get("providers", {}).items():
         lines.append("")
         lines.append(f"[model_providers.{pid}]")
-        lines.append(f'name = "{p["name"]}"')
-        lines.append(f'base_url = "{p["base_url"]}"')
-        lines.append(f'env_key = "{p["env_key"]}"')
-        lines.append(f'wire_api = "{p["wire_api"]}"')
+        lines.append(f'name = {toml_string(p["name"])}')
+        lines.append(f'base_url = {toml_string(p["base_url"])}')
+        lines.append(f'env_key = {toml_string(p["env_key"])}')
+        lines.append(f'wire_api = {toml_string(p["wire_api"])}')
     lines.append(marker_end)
 
     new_content = (existing.rstrip() + "\n\n" + "\n".join(lines) + "\n").lstrip("\n")
@@ -901,7 +848,7 @@ def write_config_toml(toml_cfg):
 
 
 def apply_config(cfg):
-    if cfg.get("method") in (None, "chatgpt", "skip"):
+    if cfg.get("method") in (None, "skip"):
         return  # 不需要写任何东西
     title("Step 4 / 5  写入环境变量 / config.toml")
 
@@ -916,6 +863,8 @@ def apply_config(cfg):
             os.environ[k] = v
 
     if cfg.get("config_toml"):
+        if cfg.get("write_model_catalog"):
+            write_deepseek_models_json()
         write_config_toml(cfg["config_toml"])
 
 
@@ -974,7 +923,7 @@ def main():
         os.system("")  # 启用 ANSI 颜色
 
     print(f"{C.BOLD}\n╔══════════════════════════════════════════════════════════╗")
-    print(  f"║   OpenAI Codex CLI  一键安装 & 配置脚本                  ║")
+    print(  f"║   OpenAI Codex CLI  一键安装 & 配置脚本  v{SETUP_VERSION:<8}║")
     print(  f"║   平台: {SYSTEM:<48} ║")
     print(  f"╚══════════════════════════════════════════════════════════╝{C.END}")
 
@@ -996,30 +945,15 @@ def main():
 
         title("✅ 全部完成")
         method = cfg.get("method", "skip")
-        if method == "deepseek_litellm":
-            # DeepSeek 模式比较特殊, 需要额外开一个终端跑 LiteLLM, 单独处理
-            extra = cfg.get("extra") or {}
-            launcher = extra.get("launcher_path", "")
-            port = extra.get("port", LITELLM_DEFAULT_PORT)
-            print("下一步 (这次比较特殊, 需要两个终端):")
-            print()
+        if method == "deepseek":
+            print("下一步:")
             if IS_WIN:
-                print("  1. 关闭当前终端, 重新打开两个新的 PowerShell/CMD 窗口")
+                print("  1. 关闭当前终端, 重新打开一个 PowerShell 或 CMD")
             else:
-                print("  1. 关闭当前终端, 重新打开两个新的终端窗口")
-            print()
-            print(f"  2. 在{C.BOLD}第一个{C.END}终端启动 LiteLLM 代理 (会阻塞, 别关):")
-            if IS_WIN:
-                print(f"     {C.G}{launcher}{C.END}")
-            else:
-                print(f"     {C.G}bash {launcher}{C.END}")
-            print(f"     → 看到 'Uvicorn running on http://0.0.0.0:{port}' 就成功了")
-            print()
-            print(f"  3. 在{C.BOLD}第二个{C.END}终端运行 Codex:")
-            print(f"     {C.G}codex{C.END}")
-            print(f"     → Codex 会向 http://127.0.0.1:{port} 发请求, LiteLLM 转给 DeepSeek")
-            print()
-            print(f"{C.B}今后每次想用 codex, 都要先开第一个终端跑 LiteLLM。{C.END}")
+                print("  1. 执行: source ~/.bashrc   (或 ~/.zshrc)")
+            print("  2. 运行: codex")
+            print(f"     → 直接通过 {DEEPSEEK_BASE_URL} 的 Responses API 请求 DeepSeek")
+            print(f"     → 模型目录: {codex_home_dir() / DEEPSEEK_MODEL_CATALOG_FILENAME}")
         else:
             print("下一步:")
             if IS_WIN:

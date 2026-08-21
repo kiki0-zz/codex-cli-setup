@@ -1,5 +1,5 @@
 # ==============================================================================
-# OpenAI Codex CLI 一键安装入口 (Windows PowerShell)
+# OpenAI Codex CLI 一键安装入口 v1.0.1 (Windows PowerShell)
 #
 # 推荐用法 (复制整行, 粘到 PowerShell 里回车):
 #   Set-ExecutionPolicy -Scope Process Bypass -Force; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/kiki0-zz/codex-cli-setup/main/install.ps1 | iex
@@ -13,7 +13,7 @@
 #
 # 这个脚本做的事:
 #   1. 自动启用 TLS1.2 (脚本内层兜底)
-#   2. 检查 / 用 winget 自动安装 Python, Node.js
+#   2. 检查 / 用 winget 自动安装 Python, Node.js (Codex 要求 Node.js >= 16)
 #   3. 下载真正的安装脚本 setup_codex.py 到临时目录 (官方源 + 国内镜像双通道)
 #   4. 用 python 启动它
 #   5. 退出时清理临时文件
@@ -38,7 +38,7 @@ $ProxyUrl = "https://gh-proxy.com/$RawUrl"
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor White
-Write-Host "  OpenAI Codex CLI  Windows 一键安装入口                         " -ForegroundColor White
+Write-Host "  OpenAI Codex CLI  Windows 一键安装入口 v1.0.1                         " -ForegroundColor White
 Write-Host "================================================================" -ForegroundColor White
 Write-Host ""
 
@@ -89,7 +89,7 @@ function Install-IfMissing {
         Write-Err "$DisplayName 未安装, 且当前系统不支持 winget"
         switch ($CmdName) {
             'python' { Write-Host "    手动下载: https://www.python.org/downloads/ (安装时务必勾选 'Add Python to PATH')" -ForegroundColor Yellow }
-            'node'   { Write-Host "    手动下载: https://nodejs.org/ (选 LTS 版本, Codex 要求 >= 22)" -ForegroundColor Yellow }
+            'node'   { Write-Host "    手动下载: https://nodejs.org/ (选 LTS 版本, Codex 要求 >= 16)" -ForegroundColor Yellow }
         }
         return $false
     }
@@ -139,7 +139,7 @@ if (-not $pyOk) {
     if ($pyOk) { $script:pythonCmd = 'python' }
 }
 
-# Node.js LTS (自带 npm) — Codex 要求 Node >= 22, LTS 版本通常满足
+# Node.js LTS (自带 npm) — Codex 要求 Node >= 16, LTS 版本通常满足
 $nodeOk = Install-IfMissing -CmdName 'node' -WingetId 'OpenJS.NodeJS.LTS' -DisplayName 'Node.js LTS'
 
 if (-not $pyOk) {
